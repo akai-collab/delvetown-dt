@@ -30,6 +30,16 @@ class WallStamp(unittest.TestCase):
         self.stamp = os.path.join(self.tmp, "last-seen.txt")
         self.m.WALL_STAMP = self.stamp
         self.m.WALL_STALE_S = 2700
+        self.windows = os.path.join(self.tmp, "wall")
+        os.makedirs(self.windows, exist_ok=True)
+        self.m.WALL_WINDOW_DIR = self.windows
+        self.open_round()               # a running round: the default for the stamp tests
+
+    def open_round(self, opened=None, closes=None):
+        opened = opened or self.iso(T0 - 7200)
+        closes = closes if closes is not None else self.iso(T0 + 7200)
+        with open(os.path.join(self.windows, "window-1"), "w", encoding="utf-8") as f:
+            f.write("%s %s\n" % (opened, closes))
 
     def write(self, when):
         with open(self.stamp, "w", encoding="utf-8") as f:
@@ -61,6 +71,27 @@ class WallStamp(unittest.TestCase):
     def test_unreadable_stamp_says_nothing(self):
         with open(self.stamp, "w", encoding="utf-8") as f:
             f.write("not a stamp\n")
+        self.assertIsNone(self.m.wall_note(T0))
+
+    def test_closed_round_says_nothing(self):
+        """Between rounds the stamp is meant to go stale; a line there would complain about a stopped clock."""
+        self.write(self.iso(T0 - 3600))
+        self.open_round(opened=self.iso(T0 - 30 * 3600), closes=self.iso(T0 - 3600))
+        self.assertIsNone(self.m.wall_note(T0))
+
+    def test_round_that_has_not_opened_says_nothing(self):
+        self.write(self.iso(T0 - 3600))
+        self.open_round(opened=self.iso(T0 + 600), closes=self.iso(T0 + 7200))
+        self.assertIsNone(self.m.wall_note(T0))
+
+    def test_open_ended_window_counts_as_running(self):
+        self.write(self.iso(T0 - 3600))
+        self.open_round(opened=self.iso(T0 - 7200), closes="-")
+        self.assertTrue(self.m.wall_note(T0).startswith("wall: no pass since "))
+
+    def test_no_window_files_says_nothing(self):
+        self.write(self.iso(T0 - 3600))
+        os.remove(os.path.join(self.windows, "window-1"))
         self.assertIsNone(self.m.wall_note(T0))
 
 

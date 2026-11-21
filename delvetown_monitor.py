@@ -168,6 +168,11 @@ QUIET_THREADS_FILE = os.environ.get("DT_QUIET_THREADS_FILE") or _state(
 WALL_STAMP = os.environ.get("DT_WALL_STAMP") or os.path.join(
     os.environ.get("HERMES_REAL_HOME") or os.path.expanduser("~"), ".local", "state", "wall", "last-seen.txt")
 WALL_STALE_S = int(os.environ.get("DT_WALL_STALE_S") or 2700)   # three missed 15-minute refreshes
+# The round windows the timer writes (`<open> <close>` per round, `-` for unset). The stamp only means
+# anything while a round is running: with every round closed or paused the canvas is meant to be still, and
+# a stale line every five minutes would be the gate complaining about a stopped clock it was told to stop.
+WALL_WINDOW_DIR = os.environ.get("DT_WALL_WINDOW_DIR") or os.path.join(
+    os.environ.get("HERMES_REAL_HOME") or os.path.expanduser("~"), ".local", "state", "wall")
 # Thread pacing, in the notification layer only: a notification in a thread where this account has just
 # been answering one counterpart waits longer before it may wake the account, and the wait doubles with
 # each turn — PACE_PAIR_S after the first reply to that account there, twice that after the second, and
@@ -281,13 +286,53 @@ def _line(it):
     return f"{when}Z {reason} @{author} {rkey}: {body}"
 
 
+def _wall_round_open(now):
+    """True when some round window file says a round is running now.
+
+    The timer writes `<open> <close>` per round and `-` for unset. A window whose close is in the future, or
+    unset while its open is past, is a live round; no window files at all means the wall is between rounds,
+    which is a stopped clock on purpose.
+    """
+    try:
+        names = [n for n in os.listdir(WALL_WINDOW_DIR) if n.startswith("window")]
+    except OSError:
+        return False
+    for name in names:
+        try:
+            with open(os.path.join(WALL_WINDOW_DIR, name), encoding="utf-8") as f:
+                parts = f.read().split()
+        except OSError:
+            continue
+        if len(parts) < 2:
+            continue
+        opened, closes = parts[0], parts[1]
+        try:
+            opened_s = float(opened) if opened.isdigit() else datetime.fromisoformat(
+                opened.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            opened_s = 0.0
+        if opened_s > now:
+            continue                                   # round not started yet
+        if closes == "-":
+            return True
+        try:
+            close_s = float(closes) if closes.isdigit() else datetime.fromisoformat(
+                closes.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return True
+        if close_s > now:
+            return True
+    return False
+
+
 def wall_note(now):
     """A line saying the wall timer has stopped, or None while its stamp is fresh.
 
     The digest is silent when the canvas is unchanged, so a dead timer and a quiet canvas print the same
     nothing. This reads the stamp wall-digest.py writes on every pass and returns a stable line once it is
     older than WALL_STALE_S; the stamp is quoted, not the age, so consecutive ticks with nothing new stay
-    byte-identical and do not wake a run by themselves.
+    byte-identical and do not wake a run by themselves. Between rounds it says nothing at all: the stamp
+    going stale there is the intended state, not a fault.
     """
     try:
         with open(WALL_STAMP, encoding="utf-8") as f:
@@ -296,6 +341,8 @@ def wall_note(now):
     except (OSError, ValueError, IndexError):
         return None                     # no stamp yet: nothing to compare against, say nothing
     if now - seen < WALL_STALE_S:
+        return None
+    if not _wall_round_open(now):
         return None
     return "wall: no pass since %s (stalled, threshold %dm)" % (stamp, WALL_STALE_S // 60)
 
