@@ -1106,6 +1106,13 @@ def wake_output(items, state, now, held=None, quiet=None, replies=None, failed_a
     for it in actionable:
         entry = pending.setdefault(it["uri"], {"t": now, "item": None})
         entry["item"] = it                           # the freshest reading of it
+    # A waiting entry is re-read from this tick, not from the tick that queued it: the root and the author
+    # can be missing from an early reading (a notification whose reply block arrives late, a thread root the
+    # appview fills in a moment later), and a mute judged on that stale shape silently fails to apply.
+    by_uri = {it.get("uri"): it for it in items if it.get("uri")}
+    for u, e in pending.items():
+        if u in by_uri:
+            e["item"] = by_uri[u]
     # An account put on the quiet list while its item was already waiting is quiet from now on: the
     # list is read every tick so that a change applies at once, and that includes what is in the queue.
     for u, e in list(pending.items()):
