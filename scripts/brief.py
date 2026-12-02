@@ -86,6 +86,32 @@ def delvetown_jobs(home):
     return out
 
 
+def dead_job_ids(home):
+    """Job ids in this home that will never run again: what a notepad row must not outlive.
+
+    A fired one-shot stays in jobs.json with `state: completed` and `enabled: false`, so the
+    orphan test (id missing from jobs.json) never fires for it, and its rows were skipped by the
+    briefing filter too — an undated line set on such a job was permanent clutter nothing could
+    read (found 2026-12-02: at-mcp-listeners, and undated twins of wall and at-mcp-release-thread,
+    all living on the completed 'hum lock week report')."""
+    try:
+        with open(os.path.join(home, "cron", "jobs.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    jobs = data.get("jobs") if isinstance(data, dict) else data
+    out = set()
+    for j in jobs or []:
+        if not isinstance(j, dict):
+            continue
+        state = str(j.get("state") or j.get("status") or "").lower()
+        if state in ("completed", "paused", "disabled"):
+            out.add(j.get("id"))
+        elif j.get("enabled") is False and not j.get("next_run_at"):
+            out.add(j.get("id"))
+    return out
+
+
 def all_job_ids(home):
     """Every job id this home still has: what an orphaned notepad row is measured against."""
     try:
@@ -280,6 +306,7 @@ def main(argv=None):
         jobs = delvetown_jobs(home)
         existing = notes(home)
         live = all_job_ids(home)
+        dead = dead_job_ids(home)
         for (job_id, key), value in existing.items():           # prune on every call
             if job_id not in live:
                 # the job is gone from jobs.json: the row can never be read again, and leaving it makes
@@ -287,7 +314,18 @@ def main(argv=None):
                 if hermes(home, "cron", "notepad", job_id, "delete", key).returncode == 0:
                     report.setdefault("orphans", []).append("%s:%s %s" % (name, job_id, key))
                 continue
-            if expired(value, today) and any(job_id == j for j, _ in jobs):
+            if job_id in dead:
+                # a completed one-shot or a paused job will never read a line again, so its copy is
+                # not a briefing but a leak: it outlives every dated copy and shows up in `list` as
+                # if the seat were still holding something (2026-12-02, 'hum lock week report').
+                if hermes(home, "cron", "notepad", job_id, "delete", key).returncode == 0:
+                    report.setdefault("orphans", []).append("%s:%s %s" % (name, job_id, key))
+                continue
+            if expired(value, today):
+                # the date is the whole criterion: gating this on "a job that builds a model prompt"
+                # left expired rows behind on completed one-shots, where nothing can read them again
+                # and no later `set` reaches them (found 2026-12-02: at-mcp-listeners survived three
+                # days past its date on a fired one-shot's private copy).
                 if hermes(home, "cron", "notepad", job_id, "delete", key).returncode == 0:
                     report["pruned"].append("%s:%s %s" % (name, job_id, key))
         if wanted and name != wanted:
