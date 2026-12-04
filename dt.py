@@ -4660,6 +4660,9 @@ def main():
             print(json.dumps({"note": "%s was not on the quiet list" % arg, "file": QUIET_FILE}, indent=2))
             return
         os.makedirs(os.path.dirname(QUIET_FILE) or ".", mode=0o700, exist_ok=True)
+        # keep the file in the order things were listed: a note edit carries the old date back in, and
+        # without this it would land at the end of a list that otherwise reads as a history.
+        kept.sort(key=lambda e: (e.get("added") or "", str(e.get("handle") or "").lower()))
         tmp = QUIET_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"accounts": kept}, f, indent=2, ensure_ascii=False)
