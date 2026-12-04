@@ -4602,10 +4602,13 @@ def main():
             key = root.strip().lower()
             kept = [e for e in tentries if str(e.get("root") or "").strip().lower() != key]
             if tsub == "add":
-                if len(kept) == len(tentries):
-                    kept.append({"root": root,
-                                 "note": " ".join(a for a in sys.argv[5:] if not a.startswith("--")) or None,
-                                 "added": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
+                prev = next((e for e in tentries
+                             if str(e.get("root") or "").strip().lower() == key), None)
+                kept.append({"root": root,
+                             "note": " ".join(a for a in sys.argv[5:] if not a.startswith("--")) or None,
+                             # as with the account list: re-adding edits the note and keeps the first date
+                             "added": (prev or {}).get("added")
+                                      or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
             elif len(kept) == len(tentries):
                 print(json.dumps({"note": "%s was not on the quiet-thread list" % root,
                                   "file": QUIET_THREADS_FILE}, indent=2))
@@ -4642,9 +4645,17 @@ def main():
                                  params={"repo": did})[1].get("handle")
                 except Exception:
                     handle = None
+            # Re-adding an account already on the list is how a note gets edited: keep the date it was
+            # first listed, or the list stops being a history and becomes a list rebuilt today. (octavia,
+            # 2026-12-04: a corrected note reset 'added' to today and lost 22 Oct.)
+            prev = next((e for e in entries
+                         if {str(e.get("did") or "").lower(), str(e.get("handle") or "").lower()} & key), None)
+            if prev:
+                handle = handle or prev.get("handle")
             kept.append({"did": did, "handle": handle,
                          "note": " ".join(a for a in sys.argv[4:] if not a.startswith("--")) or None,
-                         "added": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
+                         "added": (prev or {}).get("added")
+                                  or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
         elif len(kept) == len(entries):
             print(json.dumps({"note": "%s was not on the quiet list" % arg, "file": QUIET_FILE}, indent=2))
             return
