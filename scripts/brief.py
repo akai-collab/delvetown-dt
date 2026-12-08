@@ -350,6 +350,19 @@ def main(argv=None):
                 rows.append({"job": job_name, "id": job_id,
                              "notes": {k: v for (j, k), v in notes(home).items() if j == job_id}})
         label = seat.get("name") or name
+        # One value per key per seat. The target set moves as one-shots come and go, so a `set` that only
+        # writes to today's targets leaves the previous value on a job that has since left the set — and a
+        # later write may add a job the old value never reached. The digest prints every distinct value, so
+        # that reads as two facts at once (the 4-vs-5 groups contradiction of 2026-12-08). Sweep the rest.
+        keep = None
+        if cmd == "set":
+            keep = args.text + (" [until %s]" % args.until if args.until else "")
+        if cmd in ("set", "clear"):
+            for (job_id, key), value in notes(home).items():
+                if key != args.key or value == keep:
+                    continue
+                if hermes(home, "cron", "notepad", job_id, "delete", key).returncode == 0:
+                    report.setdefault("stale", []).append("%s:%s %s" % (name, job_id, key))
         # seats.json keys and display names differ for the sibling seat (locksmith / skillissue):
         # print both, so a target is never ambiguous about which store it was written into.
         report["targets"][name if label == name else "%s (%s)" % (name, label)] = rows
