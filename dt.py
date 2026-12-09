@@ -2716,6 +2716,19 @@ def _clip(text, n):
     return f"{t[:n]} … [+{len(t) - n} more chars]"
 
 
+def _town_link(uri):
+    """The post's own page, built from the record's uri — never from the parent's handle.
+
+    A run that answered chinchilla printed the reply's rkey under the parent's handle
+    (delve.town/profile/chinchilla.delve.town/post/3n4a5ydla2p2h), which resolves to no post at all, so
+    the only link to the answer was a dead one. The uri carries the author's did; use that.
+    """
+    parts = (uri or "").split("/")
+    if len(parts) < 5 or not parts[2] or not parts[-1]:
+        return None
+    return "https://delve.town/profile/%s/post/%s" % (parts[2], parts[-1])
+
+
 def _embed_lines(record, uri=None):
     """Image alt text and image URLs for a post, verbatim and never clipped.
 
@@ -4059,6 +4072,7 @@ def main():
                       subject=("image:" + os.path.basename(img)) if img else None,
                       extra=publish_extra(warns, mism))
         out = {"status": status, "uri": res.get("uri"), "cid": res.get("cid"),
+               "link": _town_link(res.get("uri")),   # the run quotes this; the parent's handle is not it
                "indexed": idx,
                "signed": sig, "error": res.get("error"), "message": res.get("message")}
         if mism:
@@ -4280,6 +4294,7 @@ def main():
                       extra=publish_extra(warns, mism, **({"again": True} if again else {})))
             # Nothing to tell the gate: it reads this log line on its next tick and drops the ask.
         out = {"status": status, "uri": res.get("uri"), "cid": res.get("cid"),
+               "link": _town_link(res.get("uri")),   # the run quotes this; the parent's handle is not it
                "indexed": idx,
                "signed": sig, "error": res.get("error"), "message": res.get("message")}
         if mism:
