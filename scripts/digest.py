@@ -143,14 +143,47 @@ def clip(text, n):
     text = str(text or "")
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
+BRIEF_SCRIPTS = os.path.join(os.path.expanduser("~"), "repos", "delvetown-dt", "scripts")
+
+def collapse(home):
+    """Drop a key's stale copy before reading it, using brief.py's own rule.
+
+    The digest is the thing the operator reviews, so a line it prints must be current. A row a job
+    inherited when it was created carries an older text, and a `sync` would then propagate that text
+    to every live job — which is how "in four groups on five jobs" sat next to "five groups on four
+    jobs" two mornings running (2026-12-08/09). Import failures are tolerated: a digest that cannot
+    tidy still reports, it just reports the copy too.
+    """
+    try:
+        if BRIEF_SCRIPTS not in sys.path:
+            sys.path.insert(0, BRIEF_SCRIPTS)
+        import brief
+        return brief.tidy(home, [j for j, _ in brief.delvetown_jobs(home)])
+    except Exception:
+        return [], []
+
 def briefing_section(seats, today):
     """What each seat's crons are being told, from their notepads: one line per key, with the jobs that carry
-    it, and expired lines marked (a value ending `[until YYYY-MM-DD]` before today)."""
-    keys = {}
+    it, and expired lines marked (a value ending `[until YYYY-MM-DD]` before today).
+
+    Each seat reads its own notepad. Two seats can share one Hermes home (`akai` and `wall` both live in the
+    default profile), and a sibling seat in another profile has its own database — merging all of them into a
+    single list of (key, value) is what made akai's "five groups" and skillissue's stale "four groups" print
+    as two facts about one seat, two mornings running (2026-12-08/09).
+    """
+    per_seat = []          # [(seat labels, {(key, value): carrier count}, [conflict line])]
+    homes = {}             # home -> index in per_seat, so seats sharing one profile print one block
     for name, seat in seats.items():
         if seat.get("no_home"):
             continue          # a posting seat with no Hermes home: reading it would read the default profile's
         home = hermes_home(seat)
+        label = seat.get("name") or name
+        if home in homes:
+            labels = per_seat[homes[home]][0]
+            if label not in labels:
+                labels.append(label)
+            continue
+        collapse(home)        # one value per key, before the line is printed as current
         try:
             jobs = {j.get("id"): j.get("name") or j.get("id") for j in load_jobs(home)}
             con = sqlite3.connect("file:%s?mode=ro" % os.path.join(home, "cron", "notepad.db"), uri=True)
@@ -158,20 +191,38 @@ def briefing_section(seats, today):
             con.close()
         except (OSError, ValueError, sqlite3.Error):
             continue
+        entries, held = {}, {}
         for job_id, key, value in rows:
             if job_id in jobs:
-                keys.setdefault((key, value), []).append("%s:%s" % (seat.get("name") or name, jobs[job_id]))
-    if not keys:
+                entries[(key, value)] = entries.get((key, value), 0) + 1
+                held.setdefault(key, set()).add(value)
+        conflicts = []
+        for key, values in held.items():
+            if len(values) > 1:
+                # A real conflict survives the tidy: the jobs that get writes disagree. Say so in one line,
+                # because two ordinary lines read as two facts and that is what wasted a morning.
+                conflicts.append("! CONFLICT %s: %d values — %s" % (
+                    key, len(values), " | ".join(clip(v, 44) for v in sorted(values))))
+        if entries:
+            homes[home] = len(per_seat)
+            per_seat.append(([label], entries, conflicts))
+    if not per_seat:
         return ["briefing: nothing set"]
-    lines = ["briefing: %d line%s" % (len(keys), "" if len(keys) == 1 else "s")]
-    for (key, value), carriers in sorted(keys.items()):
-        m = UNTIL.search(value or "")
-        mark = "!" if m and m.group(1) < today else "-"
-        # The end date is the point of the line: without it a rule and a stale rule read the same.
-        lines.append("  %s %s: %s (%d job%s) %s" % (mark, key, clip(value, 96), len(carriers),
-                                                   "" if len(carriers) == 1 else "s",
-                                                   ("EXPIRED " + m.group(1)) if mark == "!"
-                                                   else ("until " + m.group(1)) if m else "no end date"))
+    total = sum(len(entries) for _, entries, _ in per_seat)
+    tag = len(per_seat) > 1
+    lines = ["briefing: %d line%s%s" % (total, "" if total == 1 else "s",
+                                        "" if not tag else " across %d seats" % len(per_seat))]
+    for labels, entries, conflicts in per_seat:
+        prefix = "  %s " % "+".join(labels) if tag else "  "
+        for conflict in conflicts:
+            lines.append(prefix + conflict)
+        for (key, value), carriers in sorted(entries.items()):
+            m = UNTIL.search(value or "")
+            mark = "!" if m and m.group(1) < today else "-"
+            # The end date is the point of the line: without it a rule and a stale rule read the same.
+            lines.append("%s%s %s: %s (%d job%s) %s" % (
+                prefix, mark, key, clip(value, 96), carriers, "" if carriers == 1 else "s",
+                ("EXPIRED " + m.group(1)) if mark == "!" else ("until " + m.group(1)) if m else "no end date"))
     return lines
 
 

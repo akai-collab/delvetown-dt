@@ -248,6 +248,10 @@ def sync(home, seat):
         for (key,) in con.execute("select key from cron_notepad where job_id=?", (jid,)).fetchall():
             hermes(home, "cron", "notepad", jid, "delete", key)
     con.close()
+    # The stale copy is exactly what `newest` would pick next: a row a new job inherited carries a fresh
+    # updated_at over the old text, and sync would then write that text onto every live job (the 4-vs-5
+    # groups line came back every morning this way, 2026-12-08/09). Collapse before choosing.
+    tidy(home, [jid for jid, _ in jobs])
     con = sqlite3.connect("file:%s?mode=ro" % os.path.join(home, "cron", "notepad.db"), uri=True)
     newest = {}
     for key, value, upd in con.execute("select key, value, updated_at from cron_notepad"):
@@ -277,6 +281,8 @@ def main(argv=None):
                    help="undated note: operator-only. A run must pass --until; she promotes a dated line with live context")
     s.add_argument("--long", action="store_true",
                    help="allow an end date more than 14 days out, for a subject that has that date of its own")
+    s.add_argument("--shared", action="store_true",
+                   help="with --all-seats: the rule really is the same for every seat (rare)")
     c = sub.add_parser("clear")
     c.add_argument("key")
     sy = sub.add_parser("sync")
@@ -330,6 +336,12 @@ def main(argv=None):
     if cmd == "set" and not wanted and not getattr(args, "all_seats", False):
         sys.exit("set needs --seat <key> (or --all-seats): a line written to every seat is a note to a seat "
                  "that did not ask for it. seats: " + ", ".join(seats))
+    if cmd == "set" and getattr(args, "all_seats", False) and not getattr(args, "shared", False):
+        # A sibling seat in another profile reads its own notepad, so this does not copy a rule — it plants one
+        # seat's facts in another's brief. akai's "in four groups" line sat in skillissue's store from 2026-12-04
+        # to 2026-12-09 that way, and the digest printed it as akai's second answer.
+        sys.exit("set --all-seats writes one seat's note into every seat's notepad, and each seat's crons read their "
+                 "own: pass --shared only if the rule really is the same for every seat.")
     if getattr(args, "all_seats", False):
         wanted = None
     if wanted and wanted not in seats:
