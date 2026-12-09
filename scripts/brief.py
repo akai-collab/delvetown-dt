@@ -142,6 +142,42 @@ def notes(home):
     return {(j, k): v for j, k, v in rows}
 
 
+def tidy(home, targets):
+    """Drop copies of a key that a job outside today's target set still holds.
+
+    A job created after a write copies the row set it finds, so a new one-shot can inherit an old
+    value while the live jobs carry the new one — and the digest prints every distinct value it
+    finds, which is how the seat came to be "in four groups on five jobs, five groups on four"
+    (2026-12-08). No guessing: the target jobs are where `set` writes, so if they agree, that value
+    is the one that stands and any other row is a stale copy. If the targets themselves disagree,
+    nothing is deleted and the key is reported as a conflict for a live session to settle.
+    """
+    import collections
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % os.path.join(home, "cron", "notepad.db"), uri=True)
+        rows = con.execute("SELECT job_id, key, value FROM cron_notepad").fetchall()
+        con.close()
+    except sqlite3.Error:
+        return [], []
+    by_key = collections.defaultdict(list)
+    for job_id, key, value in rows:
+        by_key[key].append((job_id, value))
+    targets = set(targets)
+    removed, conflicts = [], []
+    for key, rs in by_key.items():
+        if len({v for _, v in rs}) <= 1:
+            continue
+        held = {v for job_id, v in rs if job_id in targets}
+        if len(held) != 1:
+            conflicts.append("%s (%d values on target jobs)" % (key, len(held)))
+            continue
+        keep = held.pop()
+        for job_id, value in rs:
+            if value != keep and hermes(home, "cron", "notepad", job_id, "delete", key).returncode == 0:
+                removed.append("%s %s" % (job_id, key))
+    return removed, conflicts
+
+
 def expired(value, today):
     m = UNTIL.search(value or "")
     return bool(m) and m.group(1) < today
@@ -305,6 +341,12 @@ def main(argv=None):
         home = hermes_home(seat)
         jobs = delvetown_jobs(home)
         existing = notes(home)
+        collapsed, conflicts = tidy(home, [j for j, _ in jobs])   # one value per key, before anything reads
+        if collapsed:
+            report.setdefault("collapsed", []).extend("%s:%s" % (name, c) for c in collapsed)
+            existing = notes(home)
+        if conflicts:
+            report.setdefault("conflicts", {}).setdefault(name, []).extend(conflicts)
         live = all_job_ids(home)
         dead = dead_job_ids(home)
         for (job_id, key), value in existing.items():           # prune on every call
