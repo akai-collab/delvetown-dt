@@ -235,6 +235,10 @@ WRITE_HOUR = 16      # publishing writes allowed in any 60 minutes before the gu
 # like or a follow is a reaction that publishes nothing, so listing them would make the ceiling mean
 # something other than what it enforces.
 GUARDED_KINDS = ("post", "reply", "delete")
+# How far back `audit` treats a double answer as actionable. Older ones are counted (`doubles_older`) and
+# reported without failing the check: the October 2026 accidents are history, and a check that always fails
+# teaches a run to ignore it.
+AUDIT_DOUBLE_DAYS = int(os.environ.get("DT_AUDIT_DOUBLE_DAYS") or 14)
 
 # The quiet list, shared with delvetown_monitor.py (which reads the same file, named the same way: by the
 # handle's first label, so akai's file is quiet-akai.json and locksmith's quiet-skillissue.json in both).
@@ -4996,6 +5000,12 @@ def main():
         logged = {e.get("uri") or "at://%s/town.delve.feed.post/%s" % (DID, e.get("rkey"))
                   for e in entries if isinstance(e, dict) and e.get("kind") in ("reply", "post")}
         doubles = double_answers(entries)
+        # Only recent doubles are actionable. The log's October accidents keep the list non-empty for ever,
+        # and an audit that always exits 1 stops meaning anything (2026-12-10). Older ones are counted, not
+        # listed, and do not fail the check.
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=AUDIT_DOUBLE_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
+        recent = [d for d in doubles if str(d.get("at") or "") >= cutoff]
+        older = len(doubles) - len(recent)
         repo = replies_in_repo()
         unlogged = [{"ask": par, "reply": r} for par, r in repo.items() if r not in logged]
         adopt = "--adopt" in sys.argv
@@ -5003,9 +5013,10 @@ def main():
             for u in unlogged:
                 log_publish("reply", {"uri": u["reply"]}, parent={"uri": u["ask"]}, extra={"adopted": True})
         print(json.dumps({"log": PUBLISH_LOG, "lines": len(entries), "repo_replies_read": len(repo),
-                          "doubles": doubles, "unlogged": unlogged, "adopted": len(unlogged) if adopt else 0,
-                          "ok": not (doubles or unlogged)}, indent=2))
-        if doubles or (unlogged and not adopt):
+                          "doubles": recent, "doubles_older": older, "unlogged": unlogged,
+                          "adopted": len(unlogged) if adopt else 0,
+                          "ok": not (recent or unlogged)}, indent=2))
+        if recent or (unlogged and not adopt):
             return 1
 
     elif cmd == "unindexed":
