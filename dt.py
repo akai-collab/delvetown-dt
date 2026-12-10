@@ -5004,8 +5004,11 @@ def main():
         # and an audit that always exits 1 stops meaning anything (2026-12-10). Older ones are counted, not
         # listed, and do not fail the check.
         cutoff = (datetime.now(timezone.utc) - timedelta(days=AUDIT_DOUBLE_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
-        recent = [d for d in doubles if str(d.get("at") or "") >= cutoff]
-        older = len(doubles) - len(recent)
+        # Never bind a local named `recent` here: `recent()` is a module function called from this same scope
+        # for `dt.py recent`, so the assignment made it unbound for the whole of main() and that command died
+        # with UnboundLocalError (2026-12-10, caught by a wake, not by a test).
+        recent_doubles = [d for d in doubles if str(d.get("at") or "") >= cutoff]
+        doubles_older = len(doubles) - len(recent_doubles)
         repo = replies_in_repo()
         unlogged = [{"ask": par, "reply": r} for par, r in repo.items() if r not in logged]
         adopt = "--adopt" in sys.argv
@@ -5013,10 +5016,10 @@ def main():
             for u in unlogged:
                 log_publish("reply", {"uri": u["reply"]}, parent={"uri": u["ask"]}, extra={"adopted": True})
         print(json.dumps({"log": PUBLISH_LOG, "lines": len(entries), "repo_replies_read": len(repo),
-                          "doubles": recent, "doubles_older": older, "unlogged": unlogged,
+                          "doubles": recent_doubles, "doubles_older": doubles_older, "unlogged": unlogged,
                           "adopted": len(unlogged) if adopt else 0,
-                          "ok": not (recent or unlogged)}, indent=2))
-        if recent or (unlogged and not adopt):
+                          "ok": not (recent_doubles or unlogged)}, indent=2))
+        if recent_doubles or (unlogged and not adopt):
             return 1
 
     elif cmd == "unindexed":
