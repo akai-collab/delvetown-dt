@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -2553,3 +2554,30 @@ class CastSignature(unittest.TestCase):
         self.assertTrue(any("cast 29" in h for h in hard), hard)
         hard, _ = dt.check_text("Prose.\n\n— " + self.RIGHT, verbose=False, online=False)
         self.assertFalse(any("cast" in h and "signature" in h for h in hard), hard)
+
+
+class QuietLane(unittest.TestCase):
+    """`quiet lane` edits the lane's own exclusion list, not the seed's quiet list.
+
+    2026-12-13: the operator's word was "quieted just for the quiet-year relay", and the only tool that
+    existed silenced a whole account (or a whole thread, which hides the hands' turns too). The lane
+    exclusion file already existed and the monitor already read it; nothing wrote it.
+    """
+
+    def run_dt(self, *args, env):
+        return subprocess.run([sys.executable, os.path.join(HERE, "..", "dt.py")] + list(args),
+                              capture_output=True, text=True, env=env, timeout=180)
+
+    def test_lane_add_writes_the_lane_file_and_leaves_the_quiet_list_alone(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        lane = os.path.join(tmp, "lane-exclude.json")
+        quiet = os.path.join(tmp, "quiet.json")
+        env = dict(os.environ, DT_LANE_EXCLUDE_FILE=lane, DT_QUIET_FILE=quiet, DT_DRY_RUN="1")
+        r = self.run_dt("quiet", "lane", "add", "did:plc:lane1", "relay", "only", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.load(open(lane))["accounts"][0]["did"], "did:plc:lane1")
+        self.assertFalse(os.path.exists(quiet), "a lane exclusion must not touch the quiet list")
+        r = self.run_dt("quiet", "lane", "remove", "did:plc:lane1", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.load(open(lane))["accounts"], [])

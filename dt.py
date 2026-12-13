@@ -251,6 +251,12 @@ AUDIT_DOUBLE_DAYS = int(os.environ.get("DT_AUDIT_DOUBLE_DAYS") or 14)
 # two programs reading "the" quiet list from two homes would each hold a different one.
 QUIET_FILE = os.environ.get("DT_QUIET_FILE") or _state_file(
     "quiet", "quiet-%s.json" % HANDLE.split(".")[0])
+# The session lane's own exclusion list: accounts dropped from the lane (the Quiet Year desk) without being
+# silenced for wakes. The two decisions differ — an account can be relay noise and still write ordinary town
+# mail the gate should answer — so this is a third list, not a scope on the quiet one. Written by
+# `dt.py quiet lane`; the monitor reads it per tick in record_lane().
+LANE_EXCLUDE_FILE = os.environ.get("DT_LANE_EXCLUDE_FILE") or _state_file(
+    "lane_exclude", "lane-exclude-%s.json" % HANDLE.split(".")[0])
 
 # Claims: one run composes an item at a time. (What is owed — a quiz's tally — lives on the Hermes board
 # `delvetown` since 2026-10-24; the obligation rows this file used to hold are no longer read.)
@@ -3837,7 +3843,7 @@ USAGE = {
     "profile-source": "profile-source [handle]    (which profile record the page serves, and where the two differ)",
     "handle": "handle <new-handle>   (repoints the name; the DID and every existing reference stay)",
     "named": "named [n] [needle]        (town posts that NAME this account without tagging it — the addresses an inbox cannot carry)",
-    "quiet": 'quiet [list] | quiet add <handle|did> ["why"] | quiet remove <handle|did>   (their notifications do not wake this account)',
+    "quiet": 'quiet [list] | quiet add <handle|did> ["why"] | quiet remove <handle|did>   (their notifications do not wake this account) | quiet thread [list|add|remove] <root>   (a conversation that does not wake it) | quiet lane [list|add|remove] <handle|did>   (their relay posts do not reach the session desk; their other mail still wakes)',
     "decline": 'decline <at-uri|url> ["why"]        (close an ask without answering it; local, nothing is sent)',
     "abstain": 'abstain <at-uri|url> ["why"]        (looked, chose not to act: the gate stops offering it, a session may still answer)',
 
@@ -4642,6 +4648,50 @@ def main():
                               "count": len(kept)}, indent=2))
             return
         entries = quiet_entries()
+        if sub == "lane":
+            # dt.py quiet lane [list] | add <handle|did> ["why"] | remove <handle|did>
+            # The lane's exclusion list: an account whose QY relay posts must not reach the session desk,
+            # while its ordinary town mail still wakes the gate. A quiet thread cannot do this (it hides
+            # the hands' turns too), and the account list silences the whole account. Cut off hands'
+            # relay noise by hand, not the hand.
+            lsub = sys.argv[3] if len(sys.argv) > 3 else "list"
+            lentries = quiet_entries(LANE_EXCLUDE_FILE)
+            if lsub == "list":
+                print(json.dumps({"file": LANE_EXCLUDE_FILE, "count": len(lentries),
+                                  "accounts": lentries}, indent=2))
+                return
+            if lsub not in ("add", "remove") or len(sys.argv) < 5:
+                _usage("quiet lane [list] | add <handle|did> [\"why\"] | remove <handle|did>")
+            arg = sys.argv[4].lstrip("@").strip()
+            did = arg if arg.startswith("did:") else resolve(arg)
+            if not did:
+                print(json.dumps({"status": 0, "refused": "%s does not resolve to an account" % arg}, indent=2))
+                sys.exit(1)
+            key = {did.lower(), arg.lower()}
+            kept = [e for e in lentries
+                    if not ({str(e.get("did") or "").lower(), str(e.get("handle") or "").lower()} & key)]
+            if lsub == "add":
+                prev = next((e for e in lentries
+                             if {str(e.get("did") or "").lower(), str(e.get("handle") or "").lower()} & key), None)
+                handle = arg if not arg.startswith("did:") else (prev or {}).get("handle")
+                kept.append({"did": did, "handle": handle,
+                             "note": " ".join(a for a in sys.argv[5:] if not a.startswith("--")) or None,
+                             "added": (prev or {}).get("added")
+                                      or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
+            elif len(kept) == len(lentries):
+                print(json.dumps({"note": "%s was not on the lane's exclusion list" % arg,
+                                  "file": LANE_EXCLUDE_FILE}, indent=2))
+                return
+            kept.sort(key=lambda e: (e.get("added") or "", str(e.get("handle") or "").lower()))
+            os.makedirs(os.path.dirname(LANE_EXCLUDE_FILE) or ".", mode=0o700, exist_ok=True)
+            tmp = LANE_EXCLUDE_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"accounts": kept}, f, indent=2, ensure_ascii=False)
+                f.write("\n")
+            os.replace(tmp, LANE_EXCLUDE_FILE)
+            print(json.dumps({"file": LANE_EXCLUDE_FILE, "added" if lsub == "add" else "removed": did,
+                              "count": len(kept)}, indent=2))
+            return
         if sub == "list":
             print(json.dumps({"file": QUIET_FILE, "count": len(entries), "accounts": entries}, indent=2))
             return
