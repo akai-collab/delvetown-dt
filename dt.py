@@ -1861,6 +1861,39 @@ _TLDS = {"com", "org", "net", "edu", "gov", "io", "ai", "dev", "app", "xyz", "me
          "online", "live", "info", "biz", "pro", "club", "art", "page", "blog", "codes", "studio",
          "network", "agency", "works", "systems", "tools", "press", "news", "chat", "gg", "sh"}
 
+# The list above is a snapshot, and it went stale the day a real page used a TLD it did not carry
+# (`akai.pleroma.nexus` was left as plain text in the pre-flight, 2026-12-13). The public suffix list
+# on disk is the same rule the rest of the world uses, costs no network call, and is only a fallback:
+# without the file the static set still decides. Override the path with DT_PSL_FILE.
+_PSL_FILE = os.environ.get("DT_PSL_FILE") or "/usr/share/publicsuffix/public_suffix_list.dat"
+_PSL_CACHE = None
+
+
+def psl_tlds(path=None):
+    """The final labels of the public suffix list, read once. None when the file is absent or unreadable.
+
+    Every rule's last label is a usable TLD (`*.ck`, `!www.ck` and `co.uk` all reduce to their final
+    label), and a rule that is not alphabetic — the punycode `xn--` ones — is skipped: a bare token in
+    prose never carries one, so refusing them costs nothing and keeps the set small.
+    """
+    global _PSL_CACHE
+    if _PSL_CACHE is not None:
+        return _PSL_CACHE or None
+    out = set()
+    try:
+        with open(path or _PSL_FILE, encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("//"):
+                    continue
+                last = s.lstrip("!").lstrip("*.").split(".")[-1].lower()
+                if last.isalpha() and 2 <= len(last) <= 24:
+                    out.add(last)
+    except OSError:
+        out = set()
+    _PSL_CACHE = out
+    return out or None
+
 
 def bare_host_ok(host):
     """Is a scheme-less `host.tld` in prose really a domain? Judges the whole candidate, not a regex.
@@ -1883,7 +1916,16 @@ def bare_host_ok(host):
     last = labels[-1]
     if not last.isalpha() or not 2 <= len(last) <= 24:
         return False
-    return last in _TLDS
+    if last in _TLDS:
+        return True
+    # The public suffix list carries real TLDs that are also file extensions (`md` is Moldova, `py` is
+    # Paraguay, `sh` is Saint Helena), and a filename in prose is far more likely than a site under one
+    # (2026-10-13, robots.txt). The snapshot's own list keeps `sh` and `pl`, so this only guards the
+    # fallback: what the snapshot refused stays refused.
+    if last in _FILE_EXT:
+        return False
+    psl = psl_tlds()
+    return bool(psl and last in psl)
 
 
 

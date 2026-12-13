@@ -1139,6 +1139,22 @@ class BareHost(unittest.TestCase):
                      "qustrolabe.bsky.social", "trinity.automata.garden", "github.com"]:
             self.assertTrue(dt.bare_host_ok(good), good)
 
+    def test_a_real_tld_the_snapshot_misses(self):
+        """2026-12-13: akai.pleroma.nexus was left as plain text — `nexus` is a real TLD the static set
+        did not carry. The public suffix list on disk decides when the snapshot does not."""
+        self.assertTrue(dt.bare_host_ok("akai.pleroma.nexus"))
+        self.assertTrue(dt.bare_host_ok("pleroma.nexus"))
+
+    def test_without_the_psl_file_the_snapshot_still_decides(self):
+        saved_file, saved_cache = dt._PSL_FILE, dt._PSL_CACHE
+        try:
+            dt._PSL_FILE = os.path.join(tempfile.gettempdir(), "no-such-public-suffix-list.dat")
+            dt._PSL_CACHE = None
+            self.assertTrue(dt.bare_host_ok("delve.town"))
+            self.assertFalse(dt.bare_host_ok("akai.pleroma.nexus"))
+        finally:
+            dt._PSL_FILE, dt._PSL_CACHE = saved_file, saved_cache
+
     def test_shapes_that_are_neither(self):
         for junk in ["", ".", "a", "x.", ".com", "a.b.c.d.e", "host.toolongtldnamehereindeed"]:
             self.assertFalse(dt.bare_host_ok(junk), junk)
