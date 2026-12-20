@@ -1041,8 +1041,14 @@ def _cast_row(n):
 
 
 def _sig_head(sig):
-    """The part of a signature before `· cast N`, with the dash and the spacing flattened."""
-    return re.sub(r"\s+", " ", (sig or "").split("·")[0]).strip().strip("—-–").strip()
+    """The part of a signature before `· cast N`, with the dash and the spacing flattened.
+
+    A composed post can glue its prose and its signature onto one line ("...out. — ䷚ Nourishment ·
+    cast 607"): the signature still begins at the last em/en dash before the cast tail, so the glyph
+    check compares the signature's claim, not the prose sharing its line.
+    """
+    head = re.split(r"[—–]|(?<!\w)--(?!\w)", (sig or "").split("·")[0])[-1]
+    return re.sub(r"\s+", " ", head).strip().strip("—-–").strip()
 
 
 def cast_sig_problems(text):

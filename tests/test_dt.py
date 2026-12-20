@@ -2553,6 +2553,18 @@ class CastSignature(unittest.TestCase):
     def test_a_copied_signature_passes(self):
         self.assertEqual(dt.cast_sig_problems("a line of prose\n\n— " + self.RIGHT), [])
 
+    def test_a_signature_glued_to_its_prose_still_passes(self):
+        # Casts 592, 599 and 607 went out with the sig after a full stop on the body's last line; the
+        # glyphs were right and the old checker refused them as if the prose were part of the signature.
+        self.assertEqual(dt.cast_sig_problems("a line of prose, out. — " + self.RIGHT), [])
+        self.assertEqual(dt.cast_sig_problems("a line of prose — with a dash — and out. — " + self.RIGHT), [])
+
+    def test_a_retyped_signature_glued_to_prose_is_still_named(self):
+        problems = dt.cast_sig_problems("a line of prose, out. — " + self.WRONG)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("cast 29", problems[0])
+        self.assertIn("䷔", problems[0])
+
     def test_a_retyped_signature_is_named(self):
         problems = dt.cast_sig_problems("a line of prose\n\n— " + self.WRONG)
         self.assertEqual(len(problems), 1)
